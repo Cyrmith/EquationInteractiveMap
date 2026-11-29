@@ -1,0 +1,980 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Carte Interactive - Rappelz</title>
+<style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+        font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+        background: #121212;
+        color: #e0e0e0;
+        overflow: hidden;
+        display: flex;
+        height: 100vh;
+        height: 100dvh;
+    }
+
+    /* ---------- Barre latérale ---------- */
+    #sidebar {
+        width: 300px;
+        flex-shrink: 0;
+        background: #1e1e24;
+        border-right: 2px solid #333;
+        padding: 18px;
+        display: flex;
+        flex-direction: column;
+        gap: 16px;
+        overflow-y: auto;
+        z-index: 10;
+    }
+    h1 {
+        font-size: 1.4rem;
+        color: #d4af37;
+        text-align: center;
+        border-bottom: 1px solid #444;
+        padding-bottom: 10px;
+    }
+    h2 { font-size: 1rem; color: #d4af37; }
+    .row { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+    .filter-list { display: flex; flex-direction: column; gap: 2px; margin: 10px 0; }
+
+    /* Groupes dépliants (un par type) */
+    .group { border-bottom: 1px solid #2f2f38; }
+    .group > summary {
+        display: flex; align-items: center; gap: 8px;
+        padding: 6px 0; cursor: pointer; list-style: none;
+        font-size: .95rem; user-select: none;
+    }
+    .group > summary::-webkit-details-marker { display: none; }
+    .group > summary::before {
+        content: '▸'; color: #888; width: 12px; flex-shrink: 0;
+        transition: transform .15s;
+    }
+    .group[open] > summary::before { transform: rotate(90deg); }
+    .group > summary:hover { color: #d4af37; }
+    .point-list {
+        display: flex; flex-direction: column; gap: 3px;
+        margin: 0 0 8px 20px; max-height: 220px; overflow-y: auto;
+    }
+    .point-row { display: flex; align-items: center; gap: 8px; font-size: .88rem; }
+    .point-row .pname {
+        cursor: pointer; flex: 1; min-width: 0;
+        overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    }
+    .point-row .pname:hover { color: #d4af37; }
+    label { display: flex; align-items: center; gap: 10px; cursor: pointer; font-size: .95rem; }
+    input[type="checkbox"] { width: 17px; height: 17px; accent-color: #d4af37; }
+    .swatch {
+        width: 12px; height: 12px; border-radius: 50%;
+        border: 1px solid #fff; background: var(--c); flex-shrink: 0;
+    }
+    .count { margin-left: auto; color: #888; font-size: .85rem; }
+    button.small {
+        background: #2a2a35; color: #e0e0e0; border: 1px solid #444;
+        border-radius: 4px; padding: 3px 9px; font-size: .8rem; cursor: pointer;
+    }
+    button.small:hover { border-color: #d4af37; }
+
+    .panel {
+        background: #2a2a35;
+        padding: 14px;
+        border-radius: 6px;
+        border: 1px solid #444;
+    }
+    .panel h3 { color: #d4af37; margin-bottom: 4px; }
+    .panel .badge {
+        display: inline-block; font-size: .75rem; padding: 1px 8px;
+        border-radius: 10px; background: var(--c, #555); color: #111;
+        margin-bottom: 8px; font-weight: 600;
+    }
+    .panel p { font-size: .92rem; line-height: 1.4; }
+    .panel .muted { color: #888; font-size: .8rem; margin-top: 8px; }
+    #pick-result code { color: #d4af37; font-size: 1rem; }
+    [hidden] { display: none !important; }
+    #status { margin-top: auto; font-size: .78rem; color: #888; word-break: break-word; }
+    #status.error { color: #ef5350; }
+
+    /* ---------- Recherche et langue ---------- */
+    .searchbar { gap: 8px; }
+    #search {
+        flex: 1; min-width: 0;
+        background: #121212; color: #e0e0e0; border: 1px solid #555;
+        border-radius: 4px; padding: 7px 9px; font: inherit; font-size: .9rem;
+    }
+    #search:focus { outline: none; border-color: #d4af37; }
+    .seg { display: inline-flex; flex-shrink: 0; border: 1px solid #444; border-radius: 4px; overflow: hidden; }
+    .seg button {
+        background: #2a2a35; color: #aaa; border: 0;
+        padding: 6px 9px; font-size: .8rem; cursor: pointer;
+    }
+    .seg button.active { background: #d4af37; color: #111; font-weight: 600; }
+    #no-result { color: #888; font-size: .85rem; margin: 0 0 8px; }
+    .marker.dim { opacity: .2; }
+
+    /* ---------- Carte ---------- */
+    #stage { flex-grow: 1; position: relative; min-width: 0; }
+    #map-container {
+        position: absolute; inset: 0;
+        overflow: hidden;
+        cursor: grab;
+        background: #0b0c10;
+        touch-action: none;           /* nécessaire pour les Pointer Events tactiles */
+        user-select: none;
+    }
+    #map-container.dragging { cursor: grabbing; }
+    #map-container.picking { cursor: crosshair; }
+
+    #map-viewport {
+        position: absolute;
+        top: 0; left: 0;
+        transform-origin: 0 0;
+        --inv: 1;                      /* 1 / zoom, mis à jour en JS */
+    }
+    #map-image {
+        display: block;
+        max-width: none;
+        -webkit-user-drag: none;
+        pointer-events: none;
+    }
+    #markers-layer, #pick-layer { position: absolute; inset: 0; }
+    #pick-layer { pointer-events: none; }
+
+    /* Marqueurs à taille constante : on annule le zoom du calque */
+    .marker {
+        position: absolute;
+        width: 22px; height: 22px;
+        padding: 0;
+        border-radius: 50%;
+        background: var(--c);
+        border: 2px solid #fff;
+        box-shadow: 0 0 8px rgba(0, 0, 0, .8);
+        cursor: pointer;
+        transform: translate(-50%, -50%) scale(var(--inv));
+        transition: box-shadow .15s;
+    }
+    .marker:hover, .marker:focus-visible, .marker.selected {
+        z-index: 5;
+        box-shadow: 0 0 0 3px rgba(255, 255, 255, .6), 0 0 12px var(--c);
+        outline: none;
+    }
+    .marker.hidden { display: none; }
+    .marker .label {
+        display: none;
+        position: absolute;
+        top: calc(100% + 5px);
+        left: 50%;
+        transform: translateX(-50%);
+        background: rgba(0, 0, 0, .85);
+        color: #fff;
+        padding: 3px 8px;
+        border-radius: 4px;
+        font-size: 12px;
+        white-space: nowrap;
+        pointer-events: none;
+        border: 1px solid var(--c);
+    }
+    #map-container.show-labels .marker .label,
+    .marker:hover .label,
+    .marker:focus-visible .label,
+    .marker.selected .label { display: block; }
+
+    .pick-dot {
+        position: absolute;
+        width: 14px; height: 14px;
+        background: red;
+        border: 2px solid #fff;
+        border-radius: 50%;
+        transform: translate(-50%, -50%) scale(var(--inv));
+        z-index: 100;
+    }
+
+    /* ---------- Boutons de zoom ---------- */
+    #zoom-controls {
+        position: absolute; right: 14px; bottom: 14px;
+        display: flex; flex-direction: column; gap: 6px; z-index: 20;
+    }
+    #zoom-controls button {
+        width: 38px; height: 38px;
+        background: #1e1e24; color: #e0e0e0;
+        border: 1px solid #555; border-radius: 6px;
+        font-size: 1.2rem; cursor: pointer;
+    }
+    #zoom-controls button:hover { border-color: #d4af37; color: #d4af37; }
+
+    @media (max-width: 720px) {
+        body { flex-direction: column; }
+        #sidebar {
+            width: 100%; max-height: 42vh;
+            border-right: 0; border-bottom: 2px solid #333;
+        }
+        #stage { min-height: 0; }
+    }
+</style>
+</head>
+<body>
+
+<aside id="sidebar">
+    <h1>Rappelz - Gaia</h1>
+
+    <div class="row searchbar">
+        <input id="search" type="search" autocomplete="off" spellcheck="false">
+        <span class="seg" id="lang-seg">
+            <button type="button" data-lang="fr">FR</button>
+            <button type="button" data-lang="en">EN</button>
+        </span>
+    </div>
+
+    <section>
+        <div class="row">
+            <h2 id="t-filters">Filtres</h2>
+            <span>
+                <button class="small" id="filters-all" type="button">Tout</button>
+                <button class="small" id="filters-none" type="button">Rien</button>
+            </span>
+        </div>
+        <div class="filter-list" id="filters"></div>
+        <p id="no-result" hidden></p>
+        <label><input type="checkbox" id="toggle-labels"> <span id="t-labels">Afficher tous les noms</span></label>
+    </section>
+
+    <section>
+        <label><input type="checkbox" id="toggle-pick"> <span id="t-pick">Mode repérage (coordonnées)</span></label>
+        <div class="panel" id="pick-result" hidden style="margin-top:10px">
+            <p><span id="t-pick-map">Carte</span> &nbsp;X : <code id="pick-x"></code> &nbsp; Y : <code id="pick-y"></code></p>
+            <p id="pick-game-row"><span id="t-pick-game">Jeu</span> &nbsp;X : <code id="pick-gx"></code> &nbsp; Y : <code id="pick-gy"></code></p>
+            <button class="small" id="pick-copy" type="button" style="margin-top:8px">Copier (X ⇥ Y)</button>
+            <p class="muted" id="t-pick-hint">Colle-le dans le champ X du panneau « Ajouter un point » du Sheet.</p>
+        </div>
+    </section>
+
+    <div class="panel" id="info-panel" hidden>
+        <h3 id="info-title"></h3>
+        <span class="badge" id="info-type"></span>
+        <p id="info-desc"></p>
+        <p class="muted" id="info-coords"></p>
+    </div>
+
+    <p id="status">Chargement…</p>
+</aside>
+
+<main id="stage">
+    <div id="map-container">
+        <div id="map-viewport">
+            <img id="map-image" alt="Carte de Rappelz" draggable="false">
+            <div id="markers-layer"></div>
+            <div id="pick-layer"></div>
+        </div>
+    </div>
+    <div id="zoom-controls">
+        <button id="zoom-in" type="button" aria-label="Zoom avant">+</button>
+        <button id="zoom-out" type="button" aria-label="Zoom arrière">−</button>
+        <button id="zoom-fit" type="button" aria-label="Ajuster à l'écran" title="Ajuster à l'écran">⛶</button>
+    </div>
+</main>
+
+<script>
+/* =====================================================================
+   CONFIGURATION
+   ===================================================================== */
+const CONFIG = {
+    IMAGE_SRC: 'map.png',
+
+    // URL de l'application web Google Apps Script (se termine par /exec).
+    // Colonnes attendues dans le Sheet (1re ligne = en-têtes) : Nom FR | Nom EN | Type | x | y | Desc FR | Desc EN
+    API_URL: 'https://script.google.com/macros/s/AKfycbwszc7v3zWLnqMWQGPuW1IzJj3JfJCPO08HMZ49KhbvuWyg6zYr6xvQNmrlMF2gmboW_g/exec',
+
+    MAX_SCALE: 4,
+
+    // Conversion pixels de la carte -> coordonnées du jeu (calibrée sur 4 points de référence) :
+    //   jeuX = AX * pixelX + BX        jeuY = AY * pixelY + BY
+    // Mets CALIBRATION à null pour désactiver l'affichage des coordonnées du jeu.
+    CALIBRATION: { AX: 107.0533, BX: 81205.6, AY: -104.4828, BY: 164022.35 },
+
+    // Types connus : clé (en minuscules, sans accent) -> libellés + couleur.
+    // Un type inconnu rencontré dans le Sheet est créé automatiquement.
+    TYPES: {
+        ville:  { labels: { fr: 'Villes',  en: 'Towns' },     color: '#d4af37' },
+        donjon: { labels: { fr: 'Donjons', en: 'Dungeons' },  color: '#e53935' },
+        boss:   { labels: { fr: 'Boss',    en: 'Bosses' },    color: '#ab47bc' },
+        pnj:    { labels: { fr: 'PNJ',     en: 'NPCs' },      color: '#29b6f6' },
+        autre:  { labels: { fr: 'Autres',  en: 'Other' },     color: '#9e9e9e' }
+    }
+};
+
+const AUTO_COLORS = ['#66bb6a', '#ff7043', '#26c6da', '#ec407a', '#9ccc65', '#ffa726', '#7e57c2'];
+
+/* =====================================================================
+   ÉLÉMENTS
+   ===================================================================== */
+const $ = id => document.getElementById(id);
+const container   = $('map-container');
+const viewport    = $('map-viewport');
+const mapImg      = $('map-image');
+const markersLayer = $('markers-layer');
+const pickLayer   = $('pick-layer');
+const filtersBox  = $('filters');
+const statusEl    = $('status');
+const infoPanel   = $('info-panel');
+
+/* =====================================================================
+   ÉTAT
+   ===================================================================== */
+let imgW = 0, imgH = 0;
+let scale = 1, minScale = 0.1;
+let originX = 0, originY = 0;
+
+let points = [];                 // { nameFr, nameEn, type, x, y, descFr, descEn, visible, el, ... }
+const typeInfo = {};             // clé -> { labels, color, ... }
+let selected = null;
+
+/* =====================================================================
+   TRANSFORMATION (zoom / déplacement)
+   ===================================================================== */
+function clampOrigin() {
+    const w = imgW * scale, h = imgH * scale;
+    const cw = container.clientWidth, ch = container.clientHeight;
+    originX = w <= cw ? (cw - w) / 2 : Math.min(0, Math.max(cw - w, originX));
+    originY = h <= ch ? (ch - h) / 2 : Math.min(0, Math.max(ch - h, originY));
+}
+
+function applyTransform() {
+    clampOrigin();
+    viewport.style.transform = `translate(${originX}px, ${originY}px) scale(${scale})`;
+    viewport.style.setProperty('--inv', 1 / scale);
+}
+
+function zoomAt(cx, cy, newScale) {
+    newScale = Math.min(Math.max(minScale, newScale), CONFIG.MAX_SCALE);
+    const k = newScale / scale;
+    originX = cx - (cx - originX) * k;
+    originY = cy - (cy - originY) * k;
+    scale = newScale;
+    applyTransform();
+}
+
+function zoomCenter(factor) {
+    zoomAt(container.clientWidth / 2, container.clientHeight / 2, scale * factor);
+}
+
+function updateMinScale() {
+    minScale = Math.min(container.clientWidth / imgW, container.clientHeight / imgH);
+}
+
+function fitToScreen() {
+    updateMinScale();
+    scale = minScale;
+    applyTransform();
+}
+
+/* =====================================================================
+   POINTER EVENTS : souris, tactile, stylet (+ pincement à 2 doigts)
+   ===================================================================== */
+const pointers = new Map();
+let dragging = false;
+let moved = false;               // true si le geste était un glissement (pas un simple clic)
+let startPt = null;
+let pinch = null;
+
+container.addEventListener('pointerdown', e => {
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+
+    if (pointers.size === 1) {
+        moved = false;
+        dragging = false;
+        startPt = { x: e.clientX, y: e.clientY };
+    } else {
+        moved = true;
+        pinch = null;            // recalculé au premier mouvement
+    }
+});
+
+container.addEventListener('pointermove', e => {
+    const p = pointers.get(e.pointerId);
+    if (!p) return;
+    const prev = { x: p.x, y: p.y };
+    p.x = e.clientX;
+    p.y = e.clientY;
+
+    if (pointers.size === 1) {
+        if (!dragging) {
+            // Seuil de 5 px : en dessous, c'est un clic (marqueur, repérage…)
+            if (Math.hypot(e.clientX - startPt.x, e.clientY - startPt.y) < 5) return;
+            dragging = true;
+            moved = true;
+            container.setPointerCapture(e.pointerId);
+            container.classList.add('dragging');
+        }
+        originX += e.clientX - prev.x;
+        originY += e.clientY - prev.y;
+        applyTransform();
+    } else if (pointers.size === 2) {
+        const [a, b] = [...pointers.values()];
+        const dist = Math.hypot(a.x - b.x, a.y - b.y);
+        const mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+        if (pinch && pinch.dist > 0) {
+            const rect = container.getBoundingClientRect();
+            originX += mid.x - pinch.mid.x;
+            originY += mid.y - pinch.mid.y;
+            zoomAt(mid.x - rect.left, mid.y - rect.top, scale * dist / pinch.dist);
+        }
+        pinch = { dist, mid };
+    }
+});
+
+function endPointer(e) {
+    if (!pointers.delete(e.pointerId)) return;
+    if (pointers.size < 2) pinch = null;
+    if (pointers.size === 1) {
+        // Un doigt reste après un pincement : on repart d'une base propre
+        const [rest] = pointers.values();
+        startPt = { x: rest.x, y: rest.y };
+    }
+    if (pointers.size === 0) {
+        dragging = false;
+        container.classList.remove('dragging');
+    }
+}
+container.addEventListener('pointerup', endPointer);
+container.addEventListener('pointercancel', endPointer);
+
+container.addEventListener('wheel', e => {
+    e.preventDefault();
+    const rect = container.getBoundingClientRect();
+    zoomAt(e.clientX - rect.left, e.clientY - rect.top, scale * Math.exp(-e.deltaY * 0.0015));
+}, { passive: false });
+
+$('zoom-in').addEventListener('click', () => zoomCenter(1.4));
+$('zoom-out').addEventListener('click', () => zoomCenter(1 / 1.4));
+$('zoom-fit').addEventListener('click', fitToScreen);
+
+window.addEventListener('resize', () => {
+    if (!imgW) return;
+    updateMinScale();
+    if (scale < minScale) scale = minScale;
+    applyTransform();
+});
+
+/* =====================================================================
+   MODE REPÉRAGE
+   ===================================================================== */
+const togglePick = $('toggle-pick');
+let lastPick = null;
+
+togglePick.addEventListener('change', () => {
+    container.classList.toggle('picking', togglePick.checked);
+    if (!togglePick.checked) {
+        pickLayer.innerHTML = '';
+        $('pick-result').hidden = true;
+    }
+});
+
+// Pixels de la carte -> coordonnées du jeu
+function toGame(px, py) {
+    const c = CONFIG.CALIBRATION;
+    if (!c) return null;
+    return { x: Math.round(c.AX * px + c.BX), y: Math.round(c.AY * py + c.BY) };
+}
+
+// Coordonnées dans le repère de l'image d'origine (indépendantes du zoom)
+function toImageCoords(clientX, clientY) {
+    const rect = container.getBoundingClientRect();
+    return {
+        x: Math.round((clientX - rect.left - originX) / scale),
+        y: Math.round((clientY - rect.top - originY) / scale)
+    };
+}
+
+container.addEventListener('click', e => {
+    if (moved) return;                           // c'était un glissement / pincement
+    if (e.target.closest('.marker')) return;     // géré par le marqueur lui-même
+
+    if (togglePick.checked) {
+        const { x, y } = toImageCoords(e.clientX, e.clientY);
+        if (x < 0 || y < 0 || x > imgW || y > imgH) return;
+        lastPick = { x, y };
+        pickLayer.innerHTML = '';
+        const dot = document.createElement('div');
+        dot.className = 'pick-dot';
+        dot.style.left = x + 'px';
+        dot.style.top = y + 'px';
+        pickLayer.appendChild(dot);
+        $('pick-x').textContent = x;
+        $('pick-y').textContent = y;
+        const g = toGame(x, y);
+        $('pick-game-row').hidden = !g;
+        if (g) {
+            $('pick-gx').textContent = g.x;
+            $('pick-gy').textContent = g.y;
+        }
+        $('pick-result').hidden = false;
+        console.log(`Coordonnées : X=${x}, Y=${y}`);
+    } else {
+        closeInfo();
+    }
+});
+
+$('pick-copy').addEventListener('click', async () => {
+    if (!lastPick) return;
+    try {
+        await navigator.clipboard.writeText(`${lastPick.x}\t${lastPick.y}`);
+        const b = $('pick-copy');
+        b.textContent = T('pickCopied');
+        setTimeout(() => (b.textContent = T('pickCopy')), 1200);
+    } catch {
+        window.prompt('Copie manuelle :', `${lastPick.x}\t${lastPick.y}`);
+    }
+});
+
+/* =====================================================================
+   DONNÉES : Google Sheet via Apps Script (JSON)
+   ===================================================================== */
+const normalize = s => String(s ?? '').trim().toLowerCase()
+    .normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+
+// En-tête normalisé : « Nom FR », « nom_fr » ou « NOM-FR » donnent tous « nom fr »
+const headerKey = s => normalize(s).replace(/[^a-z0-9]+/g, ' ').trim();
+
+// Colonnes reconnues (l'ordre n'a pas d'importance) :
+//   Nom FR | Nom EN | Type | x | y | Desc FR | Desc EN
+// Les anciens en-têtes « Nom » et « desc » restent acceptés (ils comptent comme le français).
+function parseSheet(allRows) {
+    const rows = allRows.filter(r => r.some(c => String(c).trim() !== ''));
+    if (rows.length < 2) return [];
+    const header = rows[0].map(headerKey);
+    const col = (...names) => header.findIndex(h => names.includes(h));
+    const iNameFr = col('nom fr', 'name fr', 'nom', 'name'),
+          iNameEn = col('nom en', 'name en'),
+          iType = col('type', 'categorie'),
+          iX = col('x'),
+          iY = col('y'),
+          iDescFr = col('desc fr', 'description fr', 'desc', 'description'),
+          iDescEn = col('desc en', 'description en');
+    if ((iNameFr < 0 && iNameEn < 0) || iX < 0 || iY < 0) {
+        throw new Error('Colonnes Nom FR / x / y introuvables. En-têtes reçus : ' + JSON.stringify(rows[0]));
+    }
+
+    const num = v => Number(String(v ?? '').trim().replace(',', '.'));
+    const cell = (r, i) => (i >= 0 ? String(r[i] ?? '').trim() : '');
+    const out = [];
+    for (const r of rows.slice(1)) {
+        const x = num(r[iX]), y = num(r[iY]);
+        const nameFr = cell(r, iNameFr), nameEn = cell(r, iNameEn);
+        if ((!nameFr && !nameEn) || !isFinite(x) || !isFinite(y)) continue;
+        out.push({
+            nameFr, nameEn,
+            type: normalize(cell(r, iType)) || 'autre',
+            x, y,
+            descFr: cell(r, iDescFr),
+            descEn: cell(r, iDescEn)
+        });
+    }
+    return out;
+}
+
+async function loadData() {
+    if (!CONFIG.API_URL) throw new Error('API_URL est vide dans CONFIG');
+    let res;
+    try {
+        // Requête simple (aucun en-tête personnalisé) pour éviter tout blocage CORS
+        res = await fetch(CONFIG.API_URL);
+    } catch (err) {
+        throw new Error('Impossible de joindre le script (' + err.message + ')');
+    }
+    if (!res.ok) throw new Error('Script inaccessible : HTTP ' + res.status);
+
+    let data;
+    try {
+        data = await res.json();
+    } catch {
+        throw new Error('Réponse inattendue : le déploiement est-il bien réglé sur « Tout le monde » ?');
+    }
+    if (!Array.isArray(data)) throw new Error(data && data.error ? data.error : 'Réponse inattendue du script');
+
+    const list = parseSheet(data);
+    if (!list.length) {
+        throw new Error(`0 point exploitable : ${data.length} ligne(s) reçue(s), première ligne = ${JSON.stringify(data[0])}`);
+    }
+    return { list, source: `Google Sheet · ${list.length} point(s)` };
+}
+
+function loadImage() {
+    return new Promise((resolve, reject) => {
+        mapImg.onload = resolve;
+        mapImg.onerror = () => reject(new Error(`Image « ${CONFIG.IMAGE_SRC} » introuvable`));
+        mapImg.src = CONFIG.IMAGE_SRC;
+    });
+}
+
+/* =====================================================================
+   MARQUEURS, FILTRES, PANNEAU D'INFO
+   ===================================================================== */
+function registerTypes() {
+    let autoIdx = 0;
+    for (const [key, t] of Object.entries(CONFIG.TYPES)) {
+        typeInfo[key] = { labels: t.labels, color: t.color };
+    }
+    for (const p of points) {
+        if (!typeInfo[p.type]) {
+            // Type inconnu : libellé = le type du Sheet (identique en FR et EN), couleur automatique
+            const label = p.type.charAt(0).toUpperCase() + p.type.slice(1);
+            typeInfo[p.type] = {
+                labels: { fr: label, en: label },
+                color: AUTO_COLORS[autoIdx++ % AUTO_COLORS.length]
+            };
+        }
+    }
+}
+
+function buildMarkers() {
+    markersLayer.innerHTML = '';
+    for (const p of points) {
+        const el = document.createElement('button');
+        el.type = 'button';
+        el.className = 'marker';
+        el.style.left = p.x + 'px';
+        el.style.top = p.y + 'px';
+        el.style.setProperty('--c', typeInfo[p.type].color);
+        el.setAttribute('aria-label', pName(p));
+
+        const label = document.createElement('span');
+        label.className = 'label';
+        label.textContent = pName(p);
+        p.labelEl = label;
+        el.appendChild(label);
+
+        el.addEventListener('click', e => {
+            e.stopPropagation();
+            if (moved) return;
+            selectPoint(p);
+        });
+        p.el = el;
+        markersLayer.appendChild(el);
+    }
+}
+
+/* ---------- Langue (FR / EN) ---------- */
+const LANG_STORE = 'carte-rappelz-lang';
+let lang = 'fr';
+let statusKind = 'loading';      // 'loading' | 'ok' | 'error'
+let loadedCount = 0;
+
+const STRINGS = {
+    fr: {
+        filters: 'Filtres', all: 'Tout', none: 'Rien',
+        labels: 'Afficher tous les noms',
+        search: 'Rechercher un lieu…', noResult: 'Aucun résultat',
+        pick: 'Mode repérage (coordonnées)',
+        pickMap: 'Carte', pickGame: 'Jeu',
+        pickCopy: 'Copier (X ⇥ Y)', pickCopied: 'Copié ✓',
+        pickHint: 'Colle-le dans le champ X du panneau « Ajouter un point » du Sheet.',
+        seeOnMap: 'Voir sur la carte', noDesc: 'Aucune description.',
+        coordsMap: 'Carte', coordsGame: 'Jeu',
+        loading: 'Chargement…',
+        toggleAll: 'Tout afficher ou masquer : ', show: 'Afficher ',
+        sheetPoints: n => `Google Sheet · ${n} point(s)`
+    },
+    en: {
+        filters: 'Filters', all: 'All', none: 'None',
+        labels: 'Show all names',
+        search: 'Search a place…', noResult: 'No results',
+        pick: 'Pick mode (coordinates)',
+        pickMap: 'Map', pickGame: 'Game',
+        pickCopy: 'Copy (X ⇥ Y)', pickCopied: 'Copied ✓',
+        pickHint: 'Paste it into the X field of the “Add a point” panel in the Sheet.',
+        seeOnMap: 'Show on map', noDesc: 'No description.',
+        coordsMap: 'Map', coordsGame: 'Game',
+        loading: 'Loading…',
+        toggleAll: 'Show or hide all: ', show: 'Show ',
+        sheetPoints: n => `Google Sheet · ${n} point(s)`
+    }
+};
+const T = key => STRINGS[lang][key];
+
+// Nom / description dans la langue choisie ; si elle est vide, on retombe sur l'autre langue
+const pName = p => (lang === 'en' ? (p.nameEn || p.nameFr) : (p.nameFr || p.nameEn));
+const pDesc = p => (lang === 'en' ? (p.descEn || p.descFr) : (p.descFr || p.descEn));
+const tLabel = t => t.labels[lang] || t.labels.fr;
+
+function renderStatus() {
+    if (statusKind === 'ok') statusEl.textContent = T('sheetPoints')(loadedCount);
+    else if (statusKind === 'loading') statusEl.textContent = T('loading');
+}
+
+/* ---------- Recherche ---------- */
+let query = '';                  // texte recherché, normalisé (sans accent ni majuscule)
+const searchInput = $('search');
+
+// Cherche dans les deux noms (FR et EN) et dans le libellé du type
+function matches(p) {
+    if (!query) return true;
+    const t = typeInfo[p.type];
+    const hay = [p.nameFr, p.nameEn, t.labels.fr, t.labels.en].map(normalize).join(' ');
+    return hay.includes(query);
+}
+
+/* ---------- Filtres : un groupe dépliant par type ---------- */
+// Case du type (tout / rien) + une case par point. La visibilité d'un point est dans p.visible.
+function buildFilters() {
+    // On mémorise les groupes ouverts pour ne pas les replier lors d'un changement de langue
+    const open = new Set([...filtersBox.querySelectorAll('details[open]')].map(d => d.dataset.type));
+    filtersBox.innerHTML = '';
+
+    for (const [key, t] of Object.entries(typeInfo)) {
+        t.cb = null;
+        t.group = null;
+        t.list = points.filter(p => p.type === key)
+            .sort((a, b) => pName(a).localeCompare(pName(b), lang));
+        if (!t.list.length) continue;                 // pas de groupe pour un type vide
+
+        const group = document.createElement('details');
+        group.className = 'group';
+        group.dataset.type = key;
+        group.open = open.has(key);
+        t.group = group;
+
+        const summary = document.createElement('summary');
+
+        // Case du type (état intermédiaire si une partie seulement est cochée)
+        const cb = document.createElement('input');
+        cb.type = 'checkbox';
+        cb.setAttribute('aria-label', T('toggleAll') + tLabel(t));
+        cb.addEventListener('click', e => e.stopPropagation());   // ne déplie pas le groupe
+        cb.addEventListener('change', () => {
+            t.list.forEach(p => (p.visible = cb.checked));
+            applyFilters();
+        });
+        t.cb = cb;
+
+        const sw = document.createElement('span');
+        sw.className = 'swatch';
+        sw.style.setProperty('--c', t.color);
+
+        const txt = document.createElement('span');
+        txt.textContent = tLabel(t);
+        const cnt = document.createElement('span');
+        cnt.className = 'count';
+        t.cnt = cnt;
+
+        summary.append(cb, sw, txt, cnt);
+
+        // Liste des points du type
+        const listEl = document.createElement('div');
+        listEl.className = 'point-list';
+        for (const p of t.list) {
+            const row = document.createElement('div');
+            row.className = 'point-row';
+            p.row = row;
+
+            const pcb = document.createElement('input');
+            pcb.type = 'checkbox';
+            pcb.setAttribute('aria-label', T('show') + pName(p));
+            pcb.addEventListener('change', () => { p.visible = pcb.checked; applyFilters(); });
+            p.cb = pcb;
+
+            const name = document.createElement('span');
+            name.className = 'pname';
+            name.textContent = pName(p);
+            name.title = T('seeOnMap');
+            name.addEventListener('click', () => focusPoint(p));
+
+            row.append(pcb, name);
+            listEl.appendChild(row);
+        }
+
+        group.append(summary, listEl);
+        filtersBox.appendChild(group);
+    }
+}
+
+// Met à jour les cases et les compteurs d'après p.visible
+function syncFilterUI() {
+    for (const t of Object.values(typeInfo)) {
+        if (!t.cb) continue;
+        const n = t.list.filter(p => p.visible).length;
+        t.cb.checked = n === t.list.length;
+        t.cb.indeterminate = n > 0 && n < t.list.length;
+        t.cnt.textContent = n === t.list.length ? n : `${n}/${t.list.length}`;
+        t.list.forEach(p => { p.cb.checked = p.visible; });
+    }
+}
+
+// Applique la recherche à la liste : lignes et groupes sans résultat masqués, groupes concernés dépliés
+function applySearchUI() {
+    let any = false;
+    for (const t of Object.values(typeInfo)) {
+        if (!t.group) continue;
+        let n = 0;
+        for (const p of t.list) {
+            const m = matches(p);
+            p.row.hidden = !m;
+            if (m) n++;
+        }
+        t.group.hidden = n === 0;
+        if (query && n > 0) t.group.open = true;
+        if (n > 0) any = true;
+    }
+    $('no-result').hidden = !query || any;
+}
+
+function applyFilters() {
+    for (const p of points) {
+        p.el.classList.toggle('hidden', !p.visible);
+        p.el.classList.toggle('dim', !!query && !matches(p));   // hors recherche : marqueur estompé
+    }
+    syncFilterUI();
+    applySearchUI();
+    if (selected && !selected.visible) closeInfo();
+}
+
+function setAllFilters(value) {
+    points.forEach(p => (p.visible = value));
+    applyFilters();
+}
+
+// Centre la carte sur un point (zoom confortable) et ouvre sa fiche
+function focusPoint(p) {
+    if (!p.visible) { p.visible = true; applyFilters(); }
+    scale = Math.max(scale, Math.min(CONFIG.MAX_SCALE, minScale * 3));
+    originX = container.clientWidth / 2 - p.x * scale;
+    originY = container.clientHeight / 2 - p.y * scale;
+    applyTransform();
+    selectPoint(p);
+}
+
+searchInput.addEventListener('input', () => {
+    query = normalize(searchInput.value);
+    applyFilters();
+});
+searchInput.addEventListener('keydown', e => {
+    if (e.key === 'Enter' && query) {
+        // Entrée : va sur le premier résultat (ordre alphabétique)
+        const found = points.filter(matches).sort((a, b) => pName(a).localeCompare(pName(b), lang));
+        if (found.length) focusPoint(found[0]);
+    } else if (e.key === 'Escape') {
+        searchInput.value = '';
+        query = '';
+        applyFilters();
+    }
+});
+
+/* ---------- Application de la langue à toute l'interface ---------- */
+function applyLanguage() {
+    document.documentElement.lang = lang;
+    $('t-filters').textContent = T('filters');
+    $('filters-all').textContent = T('all');
+    $('filters-none').textContent = T('none');
+    $('t-labels').textContent = T('labels');
+    $('t-pick').textContent = T('pick');
+    $('t-pick-map').textContent = T('pickMap');
+    $('t-pick-game').textContent = T('pickGame');
+    $('pick-copy').textContent = T('pickCopy');
+    $('t-pick-hint').textContent = T('pickHint');
+    $('no-result').textContent = T('noResult');
+    searchInput.placeholder = T('search');
+    document.querySelectorAll('#lang-seg button')
+        .forEach(b => b.classList.toggle('active', b.dataset.lang === lang));
+
+    for (const p of points) {
+        if (!p.labelEl) continue;
+        p.labelEl.textContent = pName(p);
+        p.el.setAttribute('aria-label', pName(p));
+    }
+    buildFilters();
+    applyFilters();
+    if (selected) selectPoint(selected);
+    renderStatus();
+    try { localStorage.setItem(LANG_STORE, lang); } catch { /* stockage indisponible */ }
+}
+
+document.querySelectorAll('#lang-seg button').forEach(b =>
+    b.addEventListener('click', () => { lang = b.dataset.lang; applyLanguage(); }));
+
+// Langue initiale : celle mémorisée, sinon celle du navigateur
+function initLanguage() {
+    let saved = null;
+    try { saved = localStorage.getItem(LANG_STORE); } catch { /* ignoré */ }
+    lang = saved === 'fr' || saved === 'en'
+        ? saved
+        : ((navigator.language || 'fr').toLowerCase().startsWith('fr') ? 'fr' : 'en');
+    applyLanguage();
+}
+$('filters-all').addEventListener('click', () => setAllFilters(true));
+$('filters-none').addEventListener('click', () => setAllFilters(false));
+
+$('toggle-labels').addEventListener('change', e =>
+    container.classList.toggle('show-labels', e.target.checked));
+
+function selectPoint(p) {
+    if (selected) selected.el.classList.remove('selected');
+    selected = p;
+    p.el.classList.add('selected');
+
+    const t = typeInfo[p.type];
+    $('info-title').textContent = pName(p);
+    const badge = $('info-type');
+    badge.textContent = tLabel(t);
+    badge.style.setProperty('--c', t.color);
+    $('info-desc').textContent = pDesc(p) || T('noDesc');
+    const g = toGame(p.x, p.y);
+    $('info-coords').textContent = `${T('coordsMap')} : ${p.x}, ${p.y}` +
+        (g ? ` · ${T('coordsGame')} : ${g.x}, ${g.y}` : '');
+    infoPanel.hidden = false;
+}
+
+function closeInfo() {
+    if (selected) selected.el.classList.remove('selected');
+    selected = null;
+    infoPanel.hidden = true;
+}
+
+/* =====================================================================
+   DÉMARRAGE
+   ===================================================================== */
+function showError(err) {
+    console.error(err);
+    statusKind = 'error';
+    statusEl.textContent = err.message;
+    statusEl.classList.add('error');
+}
+
+(async function init() {
+    initLanguage();
+
+    // 1) L'image s'affiche d'abord, même si le Sheet pose problème
+    try {
+        await loadImage();
+    } catch (err) {
+        showError(err);
+        return;
+    }
+    imgW = mapImg.naturalWidth;
+    imgH = mapImg.naturalHeight;
+    mapImg.width = imgW;
+    mapImg.height = imgH;
+    viewport.style.width = imgW + 'px';
+    viewport.style.height = imgH + 'px';
+    fitToScreen();
+
+    // 2) Puis les points depuis le Google Sheet
+    try {
+        const data = await loadData();
+        points = data.list;
+        points.forEach(p => (p.visible = true));
+        registerTypes();
+        buildMarkers();
+        buildFilters();
+        applyFilters();
+        loadedCount = points.length;
+        statusKind = 'ok';
+        renderStatus();
+    } catch (err) {
+        showError(err);
+    }
+})();
+</script>
+</body>
+</html>

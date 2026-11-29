@@ -246,7 +246,7 @@
             <p><span id="t-pick-map">Carte</span> &nbsp;X : <code id="pick-x"></code> &nbsp; Y : <code id="pick-y"></code></p>
             <p id="pick-game-row"><span id="t-pick-game">Jeu</span> &nbsp;X : <code id="pick-gx"></code> &nbsp; Y : <code id="pick-gy"></code></p>
             <button class="small" id="pick-copy" type="button" style="margin-top:8px">Copier (X ⇥ Y)</button>
-            <p class="muted" id="t-pick-hint">Colle-le dans le champ X du panneau « Ajouter un point » du Sheet.</p>
+            <p class="muted" id="t-pick-hint">Colle-le dans le champ « Carte X » du panneau « Points de la carte » du Sheet.</p>
         </div>
     </section>
 
@@ -291,7 +291,7 @@ const CONFIG = {
     // Conversion pixels de la carte -> coordonnées du jeu (calibrée sur 4 points de référence) :
     //   jeuX = AX * pixelX + BX        jeuY = AY * pixelY + BY
     // Mets CALIBRATION à null pour désactiver l'affichage des coordonnées du jeu.
-    CALIBRATION: { AX: 107.0533, BX: 81205.6, AY: -104.4828, BY: 164022.35 },
+    CALIBRATION: { AX: 106.2966, BX: 81334.43, AY: -104.0523, BY: 163516.18 },
 
     // Types connus : clé (en minuscules, sans accent) -> libellés + couleur.
     // Un type inconnu rencontré dans le Sheet est créé automatiquement.
@@ -479,6 +479,13 @@ function toGame(px, py) {
     return { x: Math.round(c.AX * px + c.BX), y: Math.round(c.AY * py + c.BY) };
 }
 
+// Coordonnées du jeu -> pixels de la carte
+function fromGame(gx, gy) {
+    const c = CONFIG.CALIBRATION;
+    if (!c) return null;
+    return { x: (gx - c.BX) / c.AX, y: (gy - c.BY) / c.AY };
+}
+   
 // Coordonnées dans le repère de l'image d'origine (indépendantes du zoom)
 function toImageCoords(clientX, clientY) {
     const rect = container.getBoundingClientRect();
@@ -539,7 +546,8 @@ const normalize = s => String(s ?? '').trim().toLowerCase()
 const headerKey = s => normalize(s).replace(/[^a-z0-9]+/g, ' ').trim();
 
 // Colonnes reconnues (l'ordre n'a pas d'importance) :
-//   Nom FR | Nom EN | Type | x | y | Desc FR | Desc EN
+//   Nom FR | Nom EN | Type | x | y | Jeu X | Jeu Y | Desc FR | Desc EN
+// Si « Jeu X » et « Jeu Y » sont remplis, la position vient de la calibration ; sinon de x et y.
 // Les anciens en-têtes « Nom » et « desc » restent acceptés (ils comptent comme le français).
 function parseSheet(allRows) {
     const rows = allRows.filter(r => r.some(c => String(c).trim() !== ''));
@@ -551,30 +559,50 @@ function parseSheet(allRows) {
           iType = col('type', 'categorie'),
           iX = col('x'),
           iY = col('y'),
+          iGX = col('jeu x', 'game x', 'gx'),
+          iGY = col('jeu y', 'game y', 'gy'),
           iDescFr = col('desc fr', 'description fr', 'desc', 'description'),
           iDescEn = col('desc en', 'description en');
-    if ((iNameFr < 0 && iNameEn < 0) || iX < 0 || iY < 0) {
+    const hasPixels = iX >= 0 && iY >= 0, hasGame = iGX >= 0 && iGY >= 0;
+    if ((iNameFr < 0 && iNameEn < 0) || (!hasPixels && !hasGame)) {
         throw new Error('Colonnes Nom FR / x / y introuvables. En-têtes reçus : ' + JSON.stringify(rows[0]));
     }
 
-    const num = v => Number(String(v ?? '').trim().replace(',', '.'));
+    // Cellule vide -> NaN (et non 0) : une ligne sans position est ignorée au lieu d'aller en (0, 0)
+    const num = v => {
+        const t = String(v ?? '').trim();
+        return t === '' ? NaN : Number(t.replace(',', '.'));
+    };
     const cell = (r, i) => (i >= 0 ? String(r[i] ?? '').trim() : '');
     const out = [];
     for (const r of rows.slice(1)) {
-        const x = num(r[iX]), y = num(r[iY]);
         const nameFr = cell(r, iNameFr), nameEn = cell(r, iNameEn);
-        if ((!nameFr && !nameEn) || !isFinite(x) || !isFinite(y)) continue;
+        if (!nameFr && !nameEn) continue;
+
+        // Référence = coordonnées du jeu si elles sont renseignées, sinon pixels
+        const gxv = hasGame && cell(r, iGX) !== '' ? num(r[iGX]) : NaN;
+        const gyv = hasGame && cell(r, iGY) !== '' ? num(r[iGY]) : NaN;
+        let x = hasPixels ? num(r[iX]) : NaN;
+        let y = hasPixels ? num(r[iY]) : NaN;
+        let gx = null, gy = null;
+        if (isFinite(gxv) && isFinite(gyv) && CONFIG.CALIBRATION) {
+            const px = fromGame(gxv, gyv);
+            x = px.x; y = px.y;
+            gx = Math.round(gxv); gy = Math.round(gyv);
+        }
+        if (!isFinite(x) || !isFinite(y)) continue;
+
         out.push({
             nameFr, nameEn,
             type: normalize(cell(r, iType)) || 'autre',
-            x, y,
+            x, y, gx, gy,
             descFr: cell(r, iDescFr),
             descEn: cell(r, iDescEn)
         });
     }
     return out;
 }
-
+   
 async function loadData() {
     if (!CONFIG.API_URL) throw new Error('API_URL est vide dans CONFIG');
     let res;
@@ -670,7 +698,7 @@ const STRINGS = {
         pick: 'Mode repérage (coordonnées)',
         pickMap: 'Carte', pickGame: 'Jeu',
         pickCopy: 'Copier (X ⇥ Y)', pickCopied: 'Copié ✓',
-        pickHint: 'Colle-le dans le champ X du panneau « Ajouter un point » du Sheet.',
+        pickHint: 'Colle-le dans le champ « Carte X » du panneau « Points de la carte » du Sheet.',
         seeOnMap: 'Voir sur la carte', noDesc: 'Aucune description.',
         coordsMap: 'Carte', coordsGame: 'Jeu',
         loading: 'Chargement…',
@@ -684,7 +712,7 @@ const STRINGS = {
         pick: 'Pick mode (coordinates)',
         pickMap: 'Map', pickGame: 'Game',
         pickCopy: 'Copy (X ⇥ Y)', pickCopied: 'Copied ✓',
-        pickHint: 'Paste it into the X field of the “Add a point” panel in the Sheet.',
+        pickHint: 'Paste it into the “Carte X” field of the “Points de la carte” panel in the Sheet.',
         seeOnMap: 'Show on map', noDesc: 'No description.',
         coordsMap: 'Map', coordsGame: 'Game',
         loading: 'Loading…',
@@ -919,8 +947,8 @@ function selectPoint(p) {
     badge.textContent = tLabel(t);
     badge.style.setProperty('--c', t.color);
     $('info-desc').textContent = pDesc(p) || T('noDesc');
-    const g = toGame(p.x, p.y);
-    $('info-coords').textContent = `${T('coordsMap')} : ${p.x}, ${p.y}` +
+    const g = p.gx != null ? { x: p.gx, y: p.gy } : toGame(p.x, p.y);
+    $('info-coords').textContent = `${T('coordsMap')} : ${Math.round(p.x)}, ${Math.round(p.y)}` +
         (g ? ` · ${T('coordsGame')} : ${g.x}, ${g.y}` : '');
     infoPanel.hidden = false;
 }

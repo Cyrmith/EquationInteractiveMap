@@ -154,13 +154,14 @@
         cursor: pointer;
         transform: translate(-50%, -50%) scale(var(--inv));
         transition: box-shadow .15s;
+        z-index: var(--z, 5);
     }
     .marker:hover, .marker:focus-visible, .marker.selected {
-        z-index: 5;
+        z-index: 50;
         box-shadow: 0 0 0 3px rgba(255, 255, 255, .6), 0 0 12px var(--c);
         outline: none;
     }
-    .marker.hidden { display: none; }
+    .marker.hidden, .marker.lod { display: none; }
     .marker .label {
         display: none;
         position: absolute;
@@ -287,7 +288,11 @@ const CONFIG = {
     API_URL: 'https://script.google.com/macros/s/AKfycbwszc7v3zWLnqMWQGPuW1IzJj3JfJCPO08HMZ49KhbvuWyg6zYr6xvQNmrlMF2gmboW_g/exec',
 
     MAX_SCALE: 4,
-
+   
+      // Priorités 1 (principal) à 10 (détail). Case vide dans le Sheet = DEFAULT.
+      // ZOOM_FILTER : les priorités élevées n'apparaissent qu'en zoomant (FULL_AT = part du zoom où la priorité 10 apparaît, 0 à 1).
+    PRIORITY: { DEFAULT: 1, ZOOM_FILTER: true, FULL_AT: 0.75 },
+   
     // Conversion pixels de la carte -> coordonnées du jeu (calibrée sur 4 points de référence) :
     //   jeuX = AX * pixelX + BX        jeuY = AY * pixelY + BY
     // Mets CALIBRATION à null pour désactiver l'affichage des coordonnées du jeu.
@@ -344,6 +349,22 @@ function applyTransform() {
     clampOrigin();
     viewport.style.transform = `translate(${originX}px, ${originY}px) scale(${scale})`;
     viewport.style.setProperty('--inv', 1 / scale);
+    updateLod();
+}
+
+/* Priorités : un point de priorité p n'apparaît qu'à partir d'un certain zoom (échelle logarithmique) */
+function lodThreshold(prio) {
+    const range = Math.log(CONFIG.MAX_SCALE / minScale);
+    if (!(range > 0)) return 0;
+    return minScale * Math.exp(range * CONFIG.PRIORITY.FULL_AT * (prio - 1) / 9);
+}
+function updateLod() {
+    for (const p of points) {
+        if (!p.el) continue;
+        const hide = CONFIG.PRIORITY.ZOOM_FILTER && p !== selected &&
+                     !(query && matches(p)) && scale < lodThreshold(p.prio) - 1e-9;
+        if (p.lod !== hide) { p.lod = hide; p.el.classList.toggle('lod', hide); }
+   }
 }
 
 function zoomAt(cx, cy, newScale) {
@@ -562,7 +583,8 @@ function parseSheet(allRows) {
           iGX = col('jeu x', 'game x', 'gx'),
           iGY = col('jeu y', 'game y', 'gy'),
           iDescFr = col('desc fr', 'description fr', 'desc', 'description'),
-          iDescEn = col('desc en', 'description en');
+          iDescEn = col('desc en', 'description en'),
+          iPrio = col('priorite', 'priority', 'prio');
     const hasPixels = iX >= 0 && iY >= 0, hasGame = iGX >= 0 && iGY >= 0;
     if ((iNameFr < 0 && iNameEn < 0) || (!hasPixels && !hasGame)) {
         throw new Error('Colonnes Nom FR / x / y introuvables. En-têtes reçus : ' + JSON.stringify(rows[0]));
@@ -597,10 +619,17 @@ function parseSheet(allRows) {
             type: normalize(cell(r, iType)) || 'autre',
             x, y, gx, gy,
             descFr: cell(r, iDescFr),
-            descEn: cell(r, iDescEn)
+            descEn: cell(r, iDescEn),
+            prio: parsePrio(cell(r, iPrio))
         });
     }
     return out;
+}
+   
+// Priorité 1 à 10 ; case vide ou invalide = valeur par défaut
+function parsePrio(v) {
+    const n = Math.round(Number(String(v).replace(',', '.')));
+    return String(v).trim() !== '' && isFinite(n) ? Math.min(10, Math.max(1, n)) : CONFIG.PRIORITY.DEFAULT;
 }
    
 async function loadData() {
@@ -666,6 +695,7 @@ function buildMarkers() {
         el.style.left = p.x + 'px';
         el.style.top = p.y + 'px';
         el.style.setProperty('--c', typeInfo[p.type].color);
+        el.style.setProperty('--z', 20 - p.prio);
         el.setAttribute('aria-label', pName(p));
 
         const label = document.createElement('span');
@@ -755,7 +785,7 @@ function buildFilters() {
         t.cb = null;
         t.group = null;
         t.list = points.filter(p => p.type === key)
-            .sort((a, b) => pName(a).localeCompare(pName(b), lang));
+               .sort((a, b) => a.prio - b.prio || pName(a).localeCompare(pName(b), lang));
         if (!t.list.length) continue;                 // pas de groupe pour un type vide
 
         const group = document.createElement('details');
@@ -853,6 +883,7 @@ function applyFilters() {
         p.el.classList.toggle('hidden', !p.visible);
         p.el.classList.toggle('dim', !!query && !matches(p));   // hors recherche : marqueur estompé
     }
+    updateLod();
     syncFilterUI();
     applySearchUI();
     if (selected && !selected.visible) closeInfo();
@@ -940,6 +971,7 @@ function selectPoint(p) {
     if (selected) selected.el.classList.remove('selected');
     selected = p;
     p.el.classList.add('selected');
+    updateLod();
 
     const t = typeInfo[p.type];
     $('info-title').textContent = pName(p);
@@ -957,6 +989,7 @@ function closeInfo() {
     if (selected) selected.el.classList.remove('selected');
     selected = null;
     infoPanel.hidden = true;
+    updateLod();
 }
 
 /* =====================================================================

@@ -590,7 +590,8 @@ function parseSheet(allRows) {
           iGY = col('jeu y', 'game y', 'gy'),
           iDescFr = col('desc fr', 'description fr', 'desc', 'description'),
           iDescEn = col('desc en', 'description en'),
-          iPrio = col('priorite', 'priority', 'prio');
+          iPrio = col('priorite', 'priority', 'prio'),
+          iVis = col('visible', 'visibilite', 'affichage');
     const hasPixels = iX >= 0 && iY >= 0, hasGame = iGX >= 0 && iGY >= 0;
     if ((iNameFr < 0 && iNameEn < 0) || (!hasPixels && !hasGame)) {
         throw new Error('Colonnes Nom FR / x / y introuvables. En-têtes reçus : ' + JSON.stringify(rows[0]));
@@ -606,7 +607,9 @@ function parseSheet(allRows) {
     for (const r of rows.slice(1)) {
         const nameFr = cell(r, iNameFr), nameEn = cell(r, iNameEn);
         if (!nameFr && !nameEn) continue;
-
+         // Colonne « Visible » : vide ou « visible » = affiché ; « invisible » (ou non, 0, faux…) = masqué
+        if (HIDDEN_VALUES.includes(normalize(cell(r, iVis)))) continue;
+       
         // Référence = coordonnées du jeu si elles sont renseignées, sinon pixels
         const gxv = hasGame && cell(r, iGX) !== '' ? num(r[iGX]) : NaN;
         const gyv = hasGame && cell(r, iGY) !== '' ? num(r[iGY]) : NaN;
@@ -631,6 +634,9 @@ function parseSheet(allRows) {
     }
     return out;
 }
+
+   // Valeurs de la colonne « Visible » qui masquent un point sur la page
+const HIDDEN_VALUES = ['invisible', 'non', 'no', '0', 'faux', 'false', 'masque', 'cache', 'hidden'];
    
 // Priorité 1 à 10 ; case vide ou invalide = valeur par défaut
 function parsePrio(v) {

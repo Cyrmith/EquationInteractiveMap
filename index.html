@@ -1050,5 +1050,238 @@ function showError(err) {
     }
 })();
 </script>
+<script>
+(function () {
+    'use strict';
+    const ZONES = { SHEET: 'Zones', DEFAULT_ON: true };
+    const ZSTR = {
+        fr: { title: 'Zones', show: 'Afficher les zones', level: 'Niveau', to: 'à', badge: 'Zone',
+              rare: '★ = monstre rare', game: 'Jeu', center: 'centre', radius: 'rayon', pts: 'points',
+              noName: 'Zone', count: (n, t) => n === t ? `${t} zone(s)` : `${n} / ${t} zone(s)` },
+        en: { title: 'Zones', show: 'Show zones', level: 'Level', to: 'to', badge: 'Zone',
+              rare: '★ = rare monster', game: 'Game', center: 'center', radius: 'radius', pts: 'points',
+              noName: 'Zone', count: (n, t) => n === t ? `${t} zone(s)` : `${n} / ${t} zone(s)` }
+    };
+    const ZT = k => (ZSTR[lang] || ZSTR.fr)[k];
+    const SVGNS = 'http://www.w3.org/2000/svg';
+    const HIDDEN = ['invisible', 'non', 'no', '0', 'faux', 'false', 'masque', 'cache', 'hidden'];
+    let zones = [], selZone = null, ui = null, lastQuery = null;
+
+    const style = document.createElement('style');
+    style.textContent = `
+        #zones-layer { position: absolute; left: 0; top: 0; width: 1px; height: 1px; overflow: visible; pointer-events: none; }
+        #zones-layer .zone { fill: var(--zc); fill-opacity: .2; stroke: var(--zc); stroke-opacity: .9; stroke-width: 1.5;
+                             vector-effect: non-scaling-stroke; pointer-events: all; cursor: pointer; }
+        #zones-layer .zone:hover { fill-opacity: .4; }
+        #zones-layer .zone.selected { fill-opacity: .42; stroke: #fff; stroke-opacity: 1; stroke-width: 3; }
+        #zones-layer .zone.dim { fill-opacity: .04; stroke-opacity: .25; }
+        #zones-layer .zone.off { display: none; }
+        #zones-section .zlv { display: flex; align-items: center; gap: 6px; font-size: .9rem; margin-top: 10px; }
+        #zones-section input[type="number"] { width: 62px; background: #121212; color: #e0e0e0; border: 1px solid #555;
+                                               border-radius: 4px; padding: 4px 6px; font: inherit; font-size: .85rem; }
+        #zones-section input[type="number"]:focus { outline: none; border-color: #d4af37; }
+        #info-desc.zone-desc { white-space: pre-line; }
+    `;
+    document.head.appendChild(style);
+
+    const num = v => { const t = String(v == null ? '' : v).trim().replace(',', '.'); return t === '' ? NaN : Number(t); };
+
+    function parseZones(rows) {
+        const rs = rows.filter(r => r.some(c => String(c).trim() !== ''));
+        if (rs.length < 2) return [];
+        const header = rs[0].map(headerKey);
+        const col = (...n) => header.findIndex(h => n.includes(h));
+        const iFr = col('nom fr', 'nom', 'name fr'), iEn = col('nom en', 'name en'),
+              iShape = col('forme', 'shape'),
+              iX1 = col('jeu x1', 'x1'), iY1 = col('jeu y1', 'y1'), iX2 = col('jeu x2', 'x2'), iY2 = col('jeu y2', 'y2'),
+              iR = col('rayon', 'radius'), iPts = col('points'),
+              iLo = col('niveau min', 'level min'), iHi = col('niveau max', 'level max'),
+              iMFr = col('monstres fr', 'monstres'), iMEn = col('monstres en'),
+              iColor = col('couleur', 'color'), iVis = col('visible', 'visibilite', 'affichage');
+        if (iShape < 0 || iX1 < 0) return [];
+        const cell = (r, i) => (i >= 0 ? String(r[i] == null ? '' : r[i]).trim() : '');
+        const out = [];
+        for (const r of rs.slice(1)) {
+            if (HIDDEN.includes(normalize(cell(r, iVis)))) continue;
+            const shape = normalize(cell(r, iShape));
+            const g = p => fromGame(p[0], p[1]);
+            let el = null, bbox = null, area = 0, info = '';
+            const x1 = num(cell(r, iX1)), y1 = num(cell(r, iY1)), x2 = num(cell(r, iX2)), y2 = num(cell(r, iY2));
+            if (shape === 'rect' || shape === 'rectangle') {
+                if (![x1, y1, x2, y2].every(isFinite)) continue;
+                const a = g([x1, y1]), b = g([x2, y2]);
+                if (!a || !b) continue;
+                const x = Math.min(a.x, b.x), y = Math.min(a.y, b.y), w = Math.abs(a.x - b.x), h = Math.abs(a.y - b.y);
+                el = document.createElementNS(SVGNS, 'rect');
+                el.setAttribute('x', x); el.setAttribute('y', y); el.setAttribute('width', w); el.setAttribute('height', h);
+                bbox = { x, y, w, h }; area = w * h;
+                info = `(${Math.round(Math.min(x1, x2))}, ${Math.round(Math.min(y1, y2))}) → (${Math.round(Math.max(x1, x2))}, ${Math.round(Math.max(y1, y2))})`;
+            } else if (shape === 'cercle' || shape === 'circle') {
+                const rad = num(cell(r, iR));
+                if (![x1, y1, rad].every(isFinite) || !CONFIG.CALIBRATION) continue;
+                const c = g([x1, y1]);
+                const rx = rad / Math.abs(CONFIG.CALIBRATION.AX), ry = rad / Math.abs(CONFIG.CALIBRATION.AY);
+                el = document.createElementNS(SVGNS, 'ellipse');
+                el.setAttribute('cx', c.x); el.setAttribute('cy', c.y); el.setAttribute('rx', rx); el.setAttribute('ry', ry);
+                bbox = { x: c.x - rx, y: c.y - ry, w: 2 * rx, h: 2 * ry }; area = Math.PI * rx * ry;
+                info = `${ZT('center')} (${Math.round(x1)}, ${Math.round(y1)}) · ${ZT('radius')} ${Math.round(rad)}`;
+            } else if (shape === 'polygone' || shape === 'polygon') {
+                const pts = cell(r, iPts).split(/[;|\n]+/).map(s => s.trim()).filter(Boolean)
+                    .map(s => s.split(/[\s,]+/).map(num)).filter(p => p.length >= 2 && isFinite(p[0]) && isFinite(p[1]));
+                if (pts.length < 3) continue;
+                const px = pts.map(g);
+                el = document.createElementNS(SVGNS, 'polygon');
+                el.setAttribute('points', px.map(p => `${p.x},${p.y}`).join(' '));
+                const xs = px.map(p => p.x), ys = px.map(p => p.y);
+                const bx = Math.min(...xs), by = Math.min(...ys);
+                bbox = { x: bx, y: by, w: Math.max(...xs) - bx, h: Math.max(...ys) - by };
+                area = bbox.w * bbox.h;
+                info = `${pts.length} ${ZT('pts')}`;
+            } else continue;
+            const lo = num(cell(r, iLo)), hi = num(cell(r, iHi));
+            const z = {
+                nameFr: cell(r, iFr), nameEn: cell(r, iEn), monFr: cell(r, iMFr), monEn: cell(r, iMEn),
+                lo: isFinite(lo) ? lo : (isFinite(hi) ? hi : NaN), hi: isFinite(hi) ? hi : (isFinite(lo) ? lo : NaN),
+                info, bbox, area, el, off: false
+            };
+            const mid = (z.lo + z.hi) / 2;
+            z.color = cell(r, iColor) || (isFinite(mid) ? `hsl(${mid <= 100 ? Math.round(130 - 1.3 * mid) : 280} 80% 55%)` : '#9e9e9e');
+            out.push(z);
+        }
+        return out;
+    }
+
+    const zName = z => (lang === 'en' ? (z.nameEn || z.nameFr) : (z.nameFr || z.nameEn)) || ZT('noName');
+    const zMon = z => (lang === 'en' ? (z.monEn || z.monFr) : (z.monFr || z.monEn));
+    const zLevel = z => !isFinite(z.lo) ? '' : (z.lo === z.hi ? `Lv ${z.lo}` : `Lv ${z.lo}–${z.hi}`);
+
+    let layer = null;
+    function build() {
+        layer = document.createElementNS(SVGNS, 'svg');
+        layer.id = 'zones-layer';
+        viewport.insertBefore(layer, markersLayer);
+        const frag = document.createDocumentFragment();
+        zones.sort((a, b) => b.area - a.area);
+        for (const z of zones) {
+            z.el.setAttribute('class', 'zone');
+            z.el.style.setProperty('--zc', z.color);
+            z.el.addEventListener('click', e => {
+                if (moved || togglePick.checked) return;
+                e.stopPropagation();
+                selectZone(z);
+            });
+            frag.appendChild(z.el);
+        }
+        layer.appendChild(frag);
+    }
+
+    function tooltips() {
+        for (const z of zones) {
+            let t = z.el.querySelector('title');
+            if (!t) { t = document.createElementNS(SVGNS, 'title'); z.el.appendChild(t); }
+            t.textContent = [zName(z), zLevel(z)].filter(Boolean).join(' · ');
+        }
+    }
+
+    function matchesQuery(z) {
+        if (!query) return true;
+        return normalize([z.nameFr, z.nameEn, z.monFr, z.monEn].join(' ')).includes(query);
+    }
+
+    function refresh() {
+        if (!ui) return;
+        const on = ui.toggle.checked;
+        const fmin = num(ui.min.value), fmax = num(ui.max.value);
+        let shown = 0;
+        for (const z of zones) {
+            const lvOk = !isFinite(z.lo) || ((!isFinite(fmin) || z.hi >= fmin) && (!isFinite(fmax) || z.lo <= fmax));
+            const off = !(on && lvOk) && z !== selZone;
+            if (z.off !== off) { z.off = off; z.el.classList.toggle('off', off); }
+            if (!off) shown++;
+            z.el.classList.toggle('dim', !!query && !matchesQuery(z));
+        }
+        ui.count.textContent = on ? ZT('count')(shown, zones.length) : '';
+        lastQuery = query;
+    }
+
+    function clearZoneSel() {
+        if (selZone) { selZone.el.classList.remove('selected'); selZone = null; $('info-desc').classList.remove('zone-desc'); }
+    }
+    function fillPanel(z) {
+        $('info-title').textContent = zName(z);
+        const badge = $('info-type');
+        badge.textContent = [ZT('badge'), zLevel(z)].filter(Boolean).join(' · ');
+        badge.style.setProperty('--c', z.color);
+        const mon = zMon(z);
+        $('info-desc').textContent = mon ? mon + (mon.includes('★') ? '\n' + ZT('rare') : '') : '';
+        $('info-desc').classList.add('zone-desc');
+        $('info-coords').textContent = `${ZT('game')} : ${z.info}`;
+    }
+    function selectZone(z) {
+        origCloseInfo();
+        clearZoneSel();
+        selZone = z;
+        z.el.classList.add('selected');
+        fillPanel(z);
+        infoPanel.hidden = false;
+    }
+
+    const origCloseInfo = closeInfo, origSelectPoint = selectPoint, origApplyFilters = applyFilters;
+    window.closeInfo = function () { clearZoneSel(); origCloseInfo(); };
+    window.selectPoint = function (p) { clearZoneSel(); origSelectPoint(p); };
+    window.applyFilters = function () { origApplyFilters(); if (query !== lastQuery) refresh(); };
+
+    document.addEventListener('click', e => {
+        if (e.target.closest && e.target.closest('#lang-seg button')) renderUi();
+    });
+
+    function renderUi() {
+        if (!ui) return;
+        ui.title.textContent = ZT('title');
+        ui.label.textContent = ZT('show');
+        ui.lv.textContent = ZT('level');
+        ui.to.textContent = ZT('to');
+        tooltips();
+        if (selZone) fillPanel(selZone);
+        refresh();
+    }
+
+    function buildUi() {
+        const sec = document.createElement('section');
+        sec.id = 'zones-section';
+        sec.innerHTML = `
+            <div class="row"><h2></h2><span class="count"></span></div>
+            <label><input type="checkbox"> <span></span></label>
+            <div class="zlv"><span></span> <input type="number" min="1" max="999" step="1"> <span></span> <input type="number" min="1" max="999" step="1"></div>`;
+        const h = sel => sec.querySelector(sel);
+        const nums = sec.querySelectorAll('input[type="number"]');
+        const spans = sec.querySelectorAll('.zlv > span');
+        ui = { title: h('h2'), count: h('.count'), toggle: h('input[type="checkbox"]'), label: h('label span'),
+               lv: spans[0], to: spans[1], min: nums[0], max: nums[1] };
+        ui.toggle.checked = ZONES.DEFAULT_ON;
+        ui.toggle.addEventListener('change', refresh);
+        nums.forEach(n => n.addEventListener('input', refresh));
+        $('filters').closest('section').insertAdjacentElement('afterend', sec);
+    }
+
+    (async function start() {
+        try {
+            const url = CONFIG.API_URL + (CONFIG.API_URL.includes('?') ? '&' : '?') + 'sheet=' + encodeURIComponent(ZONES.SHEET);
+            const res = await fetch(url);
+            if (!res.ok) throw new Error('HTTP ' + res.status);
+            const data = await res.json();
+            if (!Array.isArray(data)) throw new Error(data && data.error ? data.error : 'réponse inattendue');
+            if (!CONFIG.CALIBRATION) throw new Error('pas de calibration');
+            zones = parseZones(data);
+            if (!zones.length) { console.info('Zones : aucune zone lue'); return; }
+            build();
+            buildUi();
+            renderUi();
+        } catch (err) {
+            console.info('Zones indisponibles :', err.message);
+        }
+    })();
+})();
+</script>
 </body>
 </html>

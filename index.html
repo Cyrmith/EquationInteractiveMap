@@ -1063,6 +1063,8 @@ function showError(err) {
               noName: 'Zone', count: (n, t) => n === t ? `${t} zone(s)` : `${n} / ${t} zone(s)` }
     };
     const ZT = k => (ZSTR[lang] || ZSTR.fr)[k];
+    const RANKS = [[1, '#43a047'], [20, '#fdd835'], [50, '#fb8c00'], [80, '#e53935'], [100, '#ab47bc'], [120, '#3f51b5'], [140, '#26c6da']];
+    const rankOf = lv => { let r = 0; RANKS.forEach((x, i) => { if (lv >= x[0]) r = i; }); return r + 1; };
     const SVGNS = 'http://www.w3.org/2000/svg';
     const HIDDEN = ['invisible', 'non', 'no', '0', 'faux', 'false', 'masque', 'cache', 'hidden'];
     let zones = [], selZone = null, ui = null, lastQuery = null;
@@ -1080,6 +1082,8 @@ function showError(err) {
         #zones-section input[type="number"] { width: 62px; background: #121212; color: #e0e0e0; border: 1px solid #555;
                                                border-radius: 4px; padding: 4px 6px; font: inherit; font-size: .85rem; }
         #zones-section input[type="number"]:focus { outline: none; border-color: #d4af37; }
+        #zones-section .zleg { display: flex; flex-wrap: wrap; gap: 4px 10px; margin-top: 10px; font-size: .78rem; color: #aaa; }
+        #zones-section .zleg i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 4px; }
         #info-desc.zone-desc { white-space: pre-line; }
     `;
     document.head.appendChild(style);
@@ -1144,8 +1148,9 @@ function showError(err) {
                 lo: isFinite(lo) ? lo : (isFinite(hi) ? hi : NaN), hi: isFinite(hi) ? hi : (isFinite(lo) ? lo : NaN),
                 info, bbox, area, el, off: false
             };
-            const mid = (z.lo + z.hi) / 2;
-            z.color = cell(r, iColor) || (isFinite(mid) ? `hsl(${mid <= 100 ? Math.round(130 - 1.3 * mid) : 280} 80% 55%)` : '#9e9e9e');
+            const mid = Math.round((z.lo + z.hi) / 2);
+            z.rank = isFinite(mid) ? rankOf(mid) : 0;
+            z.color = cell(r, iColor) || (z.rank ? RANKS[z.rank - 1][1] : '#9e9e9e');
             out.push(z);
         }
         return out;
@@ -1210,7 +1215,7 @@ function showError(err) {
     function fillPanel(z) {
         $('info-title').textContent = zName(z);
         const badge = $('info-type');
-        badge.textContent = [ZT('badge'), zLevel(z)].filter(Boolean).join(' · ');
+        badge.textContent = [ZT('badge'), z.rank ? 'R' + z.rank : '', zLevel(z)].filter(Boolean).join(' · ');
         badge.style.setProperty('--c', z.color);
         const mon = zMon(z);
         $('info-desc').textContent = mon ? mon + (mon.includes('★') ? '\n' + ZT('rare') : '') : '';
@@ -1252,7 +1257,8 @@ function showError(err) {
         sec.innerHTML = `
             <div class="row"><h2></h2><span class="count"></span></div>
             <label><input type="checkbox"> <span></span></label>
-            <div class="zlv"><span></span> <input type="number" min="1" max="999" step="1"> <span></span> <input type="number" min="1" max="999" step="1"></div>`;
+            <div class="zlv"><span></span> <input type="number" min="1" max="999" step="1"> <span></span> <input type="number" min="1" max="999" step="1"></div>
+            <div class="zleg">${RANKS.map((x, i) => `<span title="${x[0]}${i < RANKS.length - 1 ? '–' + (RANKS[i + 1][0] - 1) : '+'}"><i style="background:${x[1]}"></i>R${i + 1}</span>`).join('')}</div>`;
         const h = sel => sec.querySelector(sel);
         const nums = sec.querySelectorAll('input[type="number"]');
         const spans = sec.querySelectorAll('.zlv > span');

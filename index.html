@@ -305,6 +305,7 @@ const CONFIG = {
    
     // Types connus : clé (en minuscules, sans accent) -> libellés + couleur.
     // Un type inconnu rencontré dans le Sheet est créé automatiquement.
+   START_VISIBLE: ['ville'],
    EXTRA_SHEETS: ['Pierres de Mana'],   // onglets de points en plus de la feuille principale
     TYPES: {
         ville:  { labels: { fr: 'Villes',  en: 'Towns' },     color: '#d4af37' },
@@ -1058,7 +1059,7 @@ function showError(err) {
     try {
         const data = await loadData();
         points = data.list;
-        points.forEach(p => (p.visible = true));
+        points.forEach(p => (p.visible = CONFIG.START_VISIBLE.includes(p.type)));
         registerTypes();
         buildMarkers();
         buildFilters();

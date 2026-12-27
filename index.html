@@ -297,12 +297,10 @@ const CONFIG = {
     //   jeuX = AX * pixelX + BX        jeuY = AY * pixelY + BY
     // Mets CALIBRATION à null pour désactiver l'affichage des coordonnées du jeu.
     CALIBRATION: { AX: 32.0517, BX: 81261.16, AY: -31.2528, BY: 163847.94 },
-      
-      //feuille +    
-    EXTRA_SHEETS: ['Pierres de Mana'],   // onglets de points en plus de la feuille principale
    
     // Types connus : clé (en minuscules, sans accent) -> libellés + couleur.
     // Un type inconnu rencontré dans le Sheet est créé automatiquement.
+   EXTRA_SHEETS: ['Pierres de Mana'],   // onglets de points en plus de la feuille principale
     TYPES: {
         ville:  { labels: { fr: 'Villes',  en: 'Towns' },     color: '#d4af37' },
         donjon: { labels: { fr: 'Donjons', en: 'Dungeons' },  color: '#e53935' },

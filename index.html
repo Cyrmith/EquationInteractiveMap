@@ -241,6 +241,11 @@
         <label><input type="checkbox" id="toggle-labels"> <span id="t-labels">Afficher tous les noms</span></label>
     </section>
 
+   <section id="mana-section">
+    <h2>Pierres de Mana</h2>
+    <div class="filter-list" id="mana-filters"></div>
+    </section>
+   
     <section>
         <label><input type="checkbox" id="toggle-pick"> <span id="t-pick">Mode repérage (coordonnées)</span></label>
         <div class="panel" id="pick-result" hidden style="margin-top:10px">
@@ -806,6 +811,8 @@ function buildFilters() {
     // On mémorise les groupes ouverts pour ne pas les replier lors d'un changement de langue
     const open = new Set([...filtersBox.querySelectorAll('details[open]')].map(d => d.dataset.type));
     filtersBox.innerHTML = '';
+   const manaFiltersBox = $('mana-filters');
+    manaFiltersBox.innerHTML = '';
 
     for (const [key, t] of Object.entries(typeInfo)) {
         t.cb = null;
@@ -870,7 +877,8 @@ function buildFilters() {
         }
 
         group.append(summary, listEl);
-        filtersBox.appendChild(group);
+        const target = key.startsWith('mana ') ? manaFiltersBox : filtersBox;
+         target.appendChild(group);
     }
 }
 

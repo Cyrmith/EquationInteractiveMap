@@ -297,7 +297,10 @@ const CONFIG = {
     //   jeuX = AX * pixelX + BX        jeuY = AY * pixelY + BY
     // Mets CALIBRATION à null pour désactiver l'affichage des coordonnées du jeu.
     CALIBRATION: { AX: 32.0517, BX: 81261.16, AY: -31.2528, BY: 163847.94 },
-
+      
+      //feuille +    
+    EXTRA_SHEETS: ['Pierres de Mana'],   // onglets de points en plus de la feuille principale
+   
     // Types connus : clé (en minuscules, sans accent) -> libellés + couleur.
     // Un type inconnu rencontré dans le Sheet est créé automatiquement.
     TYPES: {
@@ -667,7 +670,16 @@ async function loadData() {
     }
     if (!Array.isArray(data)) throw new Error(data && data.error ? data.error : 'Réponse inattendue du script');
 
-    const list = parseSheet(data);
+        const list = parseSheet(data);
+    // Onglets supplémentaires de points (même format que la feuille principale)
+    for (const name of (CONFIG.EXTRA_SHEETS || [])) {
+        try {
+            const r2 = await fetch(CONFIG.API_URL + (CONFIG.API_URL.includes('?') ? '&' : '?') + 'sheet=' + encodeURIComponent(name));
+            const d2 = await r2.json();
+            if (Array.isArray(d2)) list.push(...parseSheet(d2));
+            else console.info('Onglet « ' + name + ' » indisponible :', d2 && d2.error);
+        } catch (err) { console.info('Onglet « ' + name + ' » indisponible :', err.message); }
+    }
     if (!list.length) {
         throw new Error(`0 point exploitable : ${data.length} ligne(s) reçue(s), première ligne = ${JSON.stringify(data[0])}`);
     }
